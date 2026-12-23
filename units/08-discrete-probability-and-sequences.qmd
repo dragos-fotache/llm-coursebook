@@ -1,0 +1,306 @@
+# Discrete probability and sequence factorization
+
+<p class="chapter-kicker">Milestone 2 · Unit 1 · Completed 23 December 2026</p>
+
+Milestone 1 built the mechanics of backpropagation on scalar regression, where a model outputs a single real number $\hat{y} \in \mathbb{R}$. Language modeling asks for a different mathematical object: at each position in a text, the next token comes from a finite discrete vocabulary, and many continuations can be plausible at once. This unit develops the discrete probability foundations needed to assign a well-normalized probability to an entire token sequence.
+
+> What mathematical object does a language model actually output, and how do we assign a valid probability to a whole sequence of arbitrary length?
+
+## Discrete probability distributions over a vocabulary
+
+A **vocabulary** is a finite set of discrete tokens $\mathcal{V} = \{v_1, \dots, v_V\}$ of size $V = |\mathcal{V}|$. A **discrete (categorical) probability distribution** $P$ over $\mathcal{V}$ assigns a number $P(v)$ to every token $v \in \mathcal{V}$ satisfying two axioms:
+
+1. **Non-negativity:** $P(v) \ge 0$ for all $v \in \mathcal{V}$.
+2. **Normalization:** $\sum_{v \in \mathcal{V}} P(v) = 1$.
+
+In linear algebra and code, a categorical distribution over $\mathcal{V}$ is a vector $p \in \mathbb{R}^V$ with non-negative entries summing to $1$. Note that Axiom 1 requires *non-negativity* ($P(v) \ge 0$), not strict positivity: assigning probability $0$ to an unseen token is legal under the axioms, though its consequences for language modeling will become important in Unit 2.
+
+## Pairs of tokens: joint, marginal, and conditional probability
+
+Consider a two-token sequence $(X_1, X_2)$ where each random variable takes values in $\mathcal{V}$:
+
+- **Joint distribution:** $P(X_1 = u, X_2 = v)$ gives the probability that the first token is $u$ *and* the second token is $v$. Across all pairs $(u, v) \in \mathcal{V} \times \mathcal{V}$, it forms a $V \times V$ table whose $V^2$ entries are non-negative and sum to $1$.
+- **Marginal distributions:** recover the distribution of one position alone by summing out the other variable:
+
+$$
+P(X_1 = u) = \sum_{v \in \mathcal{V}} P(X_1 = u, X_2 = v),
+\qquad
+P(X_2 = v) = \sum_{u \in \mathcal{V}} P(X_1 = u, X_2 = v).
+$$
+
+In the $V \times V$ joint table, $P(X_1)$ is the vector of **row sums** and $P(X_2)$ is the vector of **column sums**.
+
+- **Conditional probability:** once $X_1 = u$ is observed (assuming $P(X_1 = u) > 0$), all rows other than $u$ are ruled out. Restricting to row $u$ and dividing by its total probability renormalizes that row so its entries sum to $1$:
+
+$$
+P(X_2 = v \mid X_1 = u) = \frac{P(X_1 = u, X_2 = v)}{P(X_1 = u)}.
+$$
+
+Collecting $P(X_2 = v \mid X_1 = u)$ into a $V \times V$ matrix produces a **row-stochastic** (or **transition**) matrix: every row is a separate conditional probability distribution summing to $1$, while columns do *not* have to sum to $1$.
+
+- **Product rule:** rearranging the definition of conditional probability builds a joint probability from a marginal and a conditional:
+
+$$
+P(X_1 = u, X_2 = v) = P(X_1 = u)\, P(X_2 = v \mid X_1 = u).
+$$
+
+- **Conditioning asymmetry:** in general, $P(X_2 = v \mid X_1 = u) \neq P(X_1 = u \mid X_2 = v)$, because the two ratios share the numerator $P(X_1 = u, X_2 = v)$ while dividing by different marginals ($P(X_1 = u)$ versus $P(X_2 = v)$).
+
+- **Independence:** $X_1$ and $X_2$ are **independent** if and only if
+
+$$
+P(X_1 = u, X_2 = v) = P(X_1 = u)\, P(X_2 = v) \qquad \text{for all } u, v \in \mathcal{V},
+$$
+
+equivalently $P(X_2 = v \mid X_1 = u) = P(X_2 = v)$ whenever $P(X_1 = u) > 0$. Under independence, every row of the conditional matrix collapses to the same vector $P(X_2)$: knowing the previous token provides zero information for predicting the next token.
+
+### Exercise 1: joint, marginal, and conditional tables on a tiny corpus
+
+Consider a vocabulary $\mathcal{V} = \{\text{a}, \text{b}, \text{c}\}$ ($V = 3$) and a corpus of **20** two-token pairs $(X_1, X_2)$ with count table $C(x_1, x_2)$ (rows = $X_1$, columns = $X_2$):
+
+| $X_1 \backslash X_2$ | `a` | `b` | `c` |
+|---|---:|---:|---:|
+| **`a`** | 2 | 6 | 2 |
+| **`b`** | 3 | 1 | 2 |
+| **`c`** | 0 | 2 | 2 |
+
+1. Convert the count table into the **empirical joint distribution** $P(X_1, X_2)$ and verify both axioms of a probability distribution.
+2. Compute both **marginal distributions**, $P(X_1)$ and $P(X_2)$.
+3. Compute the full **conditional matrix** $P(X_2 \mid X_1 = u)$ for each $u \in \{\text{a}, \text{b}, \text{c}\}$. Verify what each row sums to, and check whether columns must also sum to $1$.
+4. Compare $P(X_2 = \text{b} \mid X_1 = \text{a})$ with $P(X_1 = \text{a} \mid X_2 = \text{b})$, determine whether $X_1$ and $X_2$ are independent, and state what independence would imply for next-token prediction.
+
+::: {.callout-note collapse="true" title="Worked solution: empirical joint, marginal, and conditional distributions"}
+**1 & 2. Empirical joint distribution $P(X_1, X_2) = C(X_1, X_2) / 20$ and marginals:**
+
+| $X_1 \backslash X_2$ | `a` | `b` | `c` | Row sum $P(X_1)$ |
+|---|---:|---:|---:|---:|
+| **`a`** | $1/10$ (`0.10`) | $3/10$ (`0.30`) | $1/10$ (`0.10`) | **$1/2$ (`0.50`)** |
+| **`b`** | $3/20$ (`0.15`) | $1/20$ (`0.05`) | $1/10$ (`0.10`) | **$3/10$ (`0.30`)** |
+| **`c`** | $0$ (`0.00`) | $1/10$ (`0.10`) | $1/10$ (`0.10`) | **$1/5$ (`0.20`)** |
+| **Column sum $P(X_2)$** | **$1/4$ (`0.25`)** | **$9/20$ (`0.45`)** | **$3/10$ (`0.30`)** | **$1$** |
+
+- **Axiom 1 (non-negativity):** every entry satisfies $P(u, v) \ge 0$ (including $P(\text{c}, \text{a}) = 0$).
+- **Axiom 2 (normalization):** the nine entries sum to $(2 + 6 + 2 + 3 + 1 + 2 + 0 + 2 + 2) / 20 = 20 / 20 = 1$, matching both the sum of $P(X_1)$ ($\frac{1}{2} + \frac{3}{10} + \frac{1}{5} = 1$) and the sum of $P(X_2)$ ($\frac{1}{4} + \frac{9}{20} + \frac{6}{20} = 1$).
+
+**3. Conditional matrix $P(X_2 = v \mid X_1 = u) = P(X_1 = u, X_2 = v) / P(X_1 = u)$:**
+
+Dividing each row of the joint table by its row sum (equivalently, dividing each row of counts by its row total: $10$, $6$, and $4$):
+
+| $X_1 \backslash X_2$ | `a` | `b` | `c` | Row sum |
+|---|---:|---:|---:|---:|
+| **Given $X_1 = \text{a}$** | $1/5$ (`0.20`) | $3/5$ (`0.60`) | $1/5$ (`0.20`) | **$1$** |
+| **Given $X_1 = \text{b}$** | $1/2$ (`0.50`) | $1/6$ (`0.167`) | $1/3$ (`0.333`) | **$1$** |
+| **Given $X_1 = \text{c}$** | $0$ (`0.00`) | $1/2$ (`0.50`) | $1/2$ (`0.50`) | **$1$** |
+
+Each row sums to $1$ because each row is a complete probability distribution over $X_2$ under a fixed value of $X_1$. Columns do **not** have to sum to $1$: here the column sums are $7/10 = 0.70$, $19/15 \approx 1.267$, and $31/30 \approx 1.033$.
+
+**4. Conditioning asymmetry and dependence:**
+
+$$
+P(X_2 = \text{b} \mid X_1 = \text{a}) = \frac{3/10}{1/2} = \frac{3}{5} = 0.60,
+\qquad
+P(X_1 = \text{a} \mid X_2 = \text{b}) = \frac{3/10}{9/20} = \frac{2}{3} \approx 0.667.
+$$
+
+The two conditionals differ because they normalize the same joint cell (`3/10`) by different marginals.
+
+Testing independence: $P(X_2 = \text{b} \mid X_1 = \text{a}) = \frac{3}{5} = 0.60$, whereas the marginal is $P(X_2 = \text{b}) = \frac{9}{20} = 0.45$. A single counterexample proves $X_1$ and $X_2$ are **dependent**. (Equivalently, $P(\text{a}, \text{b}) = 0.30 \neq 0.50 \times 0.45 = 0.225$.)
+
+If tokens in a language were independent, every row of $P(X_2 \mid X_1)$ would equal $P(X_2)$: previous tokens would carry no information about the next token, reducing prediction to fixed marginal frequencies regardless of context.
+:::
+
+## Sequence factorization and the chain rule of probability
+
+To score a three-token sequence $(x_1, x_2, x_3)$, group $(x_1, x_2)$ as a single event and apply the product rule twice:
+
+$$
+P(x_1, x_2, x_3) = P(x_1, x_2)\, P(x_3 \mid x_1, x_2) = P(x_1)\, P(x_2 \mid x_1)\, P(x_3 \mid x_1, x_2).
+$$
+
+Repeating this step for any length-$T$ sequence $(x_1, x_2, \dots, x_T)$ yields the **chain rule of probability**:
+
+$$
+P(x_1, x_2, \dots, x_T) = \prod_{t=1}^{T} P(x_t \mid x_1, \dots, x_{t-1}) = \prod_{t=1}^{T} P(x_t \mid x_{<t}),
+$$
+
+where $x_{<t} = (x_1, \dots, x_{t-1})$ denotes the prefix before position $t$ (empty at $t = 1$).
+
+Two structural facts follow immediately:
+
+1. **Exactness:** the chain rule introduces **no approximation**. Any joint distribution over length-$T$ sequences factors exactly into a product of left-to-right next-token conditionals. Autoregressive language models rely on this identity to model whole documents by predicting one next-token vector at a time.
+2. **The combinatorial wall and Markov approximations:** storing a full lookup table over length-$T$ sequences requires $V^T$ entries (even $V = 50{,}000$ and $T = 100$ requires $50{,}000^{100} \approx 10^{470}$ entries). A **first-order Markov (bigram)** model cuts this cost by discarding all context earlier than the immediately preceding token:
+
+$$
+P(x_t \mid x_{<t}) \approx P(x_t \mid x_{t-1}),
+$$
+
+reducing the entire model to an initial vector $P(x_1)$ and a single $V \times V$ transition matrix $P(x_t \mid x_{t-1})$. Neural language models and transformers take a different route: they keep the *exact* chain-rule factorization and replace the lookup table with a parameterized function $P_\theta(x_t \mid x_{<t})$.
+
+### Exercise 2: factoring sequences, Markov probabilities, and the variable-length puzzle
+
+Using the initial distribution $P(X_1)$ and transition matrix $P(X_t \mid X_{t-1})$ from Exercise 1 (reused at every step $t \ge 2$):
+
+1. Write out the **exact** chain-rule factorization of $P(\text{a}, \text{b}, \text{c}, \text{b})$ before making any Markov approximation.
+2. Apply the **first-order Markov (bigram)** assumption and compute the probabilities of:
+   - (a) `a b c b`
+   - (b) `a c a b`
+3. Show algebraically—without listing all $3^3 = 27$ sequences—that summing the bigram probability $P(x_1, x_2, x_3) = P(x_1)\,P(x_2 \mid x_1)\,P(x_3 \mid x_2)$ over all $27$ length-3 sequences equals $1$.
+4. **Variable-length puzzle:** suppose we want one distribution over finite sequences of *any* length $T \in \{1, 2, 3, \dots\}$. Using the Exercise 1 transition matrix as-is (without a stop token), what is the sum of bigram probabilities across all lengths $T = 1, 2, 3, \dots$, and why does this break normalization?
+
+::: {.callout-note collapse="true" title="Worked solution: chain rule, bigram evaluation, triple-sum normalization, and divergence"}
+**1. Exact chain-rule factorization:**
+
+$$
+P(\text{a}, \text{b}, \text{c}, \text{b})
+= P(\text{a})\, P(\text{b} \mid \text{a})\, P(\text{c} \mid \text{a}, \text{b})\, P(\text{b} \mid \text{a}, \text{b}, \text{c}).
+$$
+
+**2. Bigram (first-order Markov) numerical probabilities:**
+
+- (a) `a b c b`:
+  $$
+  P(\text{a}, \text{b}, \text{c}, \text{b})
+  \approx P(\text{a})\, P(\text{b} \mid \text{a})\, P(\text{c} \mid \text{b})\, P(\text{b} \mid \text{c})
+  = \frac{1}{2} \cdot \frac{3}{5} \cdot \frac{1}{3} \cdot \frac{1}{2}
+  = \frac{1}{20} = 0.05.
+  $$
+- (b) `a c a b`:
+  $$
+  P(\text{a}, \text{c}, \text{a}, \text{b})
+  \approx P(\text{a})\, P(\text{c} \mid \text{a})\, P(\text{a} \mid \text{c})\, P(\text{b} \mid \text{a})
+  = \frac{1}{2} \cdot \frac{1}{5} \cdot 0 \cdot \frac{3}{5}
+  = 0.
+  $$
+  Because the bigram `(c, a)` never appeared in the 20-pair corpus, $P(\text{a} \mid \text{c}) = 0$, and that single unseen transition collapses the entire sequence's probability to $0$ regardless of how plausible the other transitions are.
+
+**3. Algebraic normalization over all $3^3 = 27$ length-3 sequences:**
+
+Index the vocabulary elements as $v_i, v_j, v_k \in \{\text{a}, \text{b}, \text{c}\}$ and factor the triple sum from the inside out:
+
+$$
+\begin{aligned}
+\sum_{i=1}^{3} \sum_{j=1}^{3} \sum_{k=1}^{3} P(v_i)\, P(v_j \mid v_i)\, P(v_k \mid v_j)
+&= \sum_{i=1}^{3} P(v_i) \sum_{j=1}^{3} P(v_j \mid v_i) \underbrace{\sum_{k=1}^{3} P(v_k \mid v_j)}_{= 1} \\
+&= \sum_{i=1}^{3} P(v_i) \underbrace{\sum_{j=1}^{3} P(v_j \mid v_i)}_{= 1} \\
+&= \sum_{i=1}^{3} P(v_i) = 1.
+\end{aligned}
+$$
+
+The proof uses only the row-stochastic property of the conditional matrix (every row sums to $1$) and normalization of the initial distribution $P(X_1)$. By the same induction, the bigram probabilities sum to $1$ for *any* fixed length $T$.
+
+**4. Why summing over all lengths without a stop token breaks normalization:**
+
+Because the probabilities of length-$T$ sequences already sum to $1$ for each $T$ individually, summing over the combined sample space $\Omega = \mathcal{V}^1 \cup \mathcal{V}^2 \cup \mathcal{V}^3 \cup \cdots$ gives
+
+$$
+\sum_{T=1}^{\infty} \sum_{x \in \mathcal{V}^T} P(x)
+= \underbrace{1}_{T=1} + \underbrace{1}_{T=2} + \underbrace{1}_{T=3} + \cdots
+= \infty \neq 1.
+$$
+
+Axiom 2 (normalization over the full sample space) fails, and rescaling by dividing by the total is impossible because dividing any finite value by $\infty$ collapses every sequence's probability to $0$.
+:::
+
+## Variable-length sequences: `<BOS>` and `<EOS>`
+
+Two special boundary tokens turn next-token conditionals into a unified, properly normalized distribution over sequences of *all* finite lengths:
+
+1. **`<BOS>` (beginning of sequence):** placing `<BOS>` at position $0$ writes the first token's distribution as $P(x_1 \mid \text{<BOS>})$, unifying position $1$ and all later positions under a single conditional model $P(x_t \mid \text{<BOS>}, x_1, \dots, x_{t-1})$.
+2. **`<EOS>` (end of sequence):** adding `<EOS>` to the output alphabet $\mathcal{V} \cup \{\text{<EOS>}\}$ makes stopping an explicit choice competing with regular tokens at every step. A complete sequence must end with `<EOS>`, and no tokens are generated after it.
+
+Crucially, adding `<EOS>` does **not** impose a maximum sequence length: sequences can still be arbitrarily long. Instead, at every step, `<EOS>` removes probability mass from continuing:
+
+$$
+\sum_{v \in \mathcal{V}} P(v \mid x_{<t}) = 1 - P(\text{<EOS>} \mid x_{<t}).
+$$
+
+As long as $P(\text{<EOS>} \mid x_{<t})$ stays strictly positive, the probability mass remaining at length $T$ shrinks geometrically with $T$, so the infinite series across *all* finite lengths converges cleanly to $1$. (If a model assigns $P(\text{<EOS>}) = 0$ forever, probability mass leaks into non-terminating loops—one reason inference systems still enforce a `max_tokens` cap alongside `<EOS>` training.)
+
+~~~{=html}
+<iframe class="interactive-frame" data-auto-height="true" title="Interactive variable-length sequence and EOS normalization explorer" src="../assets/eos-normalization.html" loading="lazy"></iframe>
+~~~
+
+<p class="interactive-caption">Interactive explorer for geometric length decay and sequence probabilities on $\mathcal{V} = \{\text{a}, \text{b}\}$. Toggle <strong>No &lt;EOS&gt; (0.00)</strong> to see why fixed-length sums diverge across lengths. <a href="../assets/eos-normalization.html" target="_blank" rel="noopener">Open the interactive figure separately.</a></p>
+
+## Unit checkpoint: `<BOS>` and `<EOS>` normalization
+
+Add `<BOS>` and `<EOS>` to the two-token vocabulary $\mathcal{V} = \{\text{a}, \text{b}\}$, so at every step after `<BOS>` or any content token the model outputs probabilities over $\{\text{a}, \text{b}, \text{<EOS>}\}$:
+
+$$
+P(\text{a} \mid \text{prev}) = 0.5,
+\qquad
+P(\text{b} \mid \text{prev}) = 0.25,
+\qquad
+P(\text{<EOS>} \mid \text{prev}) = 0.25.
+$$
+
+1. Compute the probability of the exact terminated sequence `<BOS> a b <EOS>`.
+2. Compute the **total** probability of all sequences of content length $T = 0$ (`<BOS> <EOS>`), $T = 1$ (`<BOS> x1 <EOS>`), and $T = 2$ (`<BOS> x1 x2 <EOS>`), where each $x_t \in \{\text{a}, \text{b}\}$.
+3. Derive the general formula for $P(\text{length} = T)$ and verify that $\sum_{T=0}^{\infty} P(\text{length} = T) = 1$ using the geometric series $\sum_{T=0}^{\infty} r^T = \frac{1}{1 - r}$ (for $|r| < 1$).
+4. Explain concisely why adding `<EOS>` restores normalization across all finite lengths even though there is no upper bound on sequence length.
+
+::: {.callout-note collapse="true" title="Worked solution: BOS/EOS sequence probabilities and geometric-series normalization"}
+**1. One specific terminated sequence:**
+
+$$
+P(\text{<BOS> a b <EOS>})
+= P(\text{a} \mid \text{<BOS>})\, P(\text{b} \mid \text{a})\, P(\text{<EOS>} \mid \text{b})
+= \frac{1}{2} \cdot \frac{1}{4} \cdot \frac{1}{4}
+= \frac{1}{32} = 0.03125.
+$$
+
+**2. Total probability mass for content lengths $T = 0, 1, 2$:**
+
+- **$T = 0$ (`<BOS> <EOS>`):**
+  $$
+  P(\text{length} = 0) = P(\text{<EOS>} \mid \text{<BOS>}) = \frac{1}{4}.
+  $$
+- **$T = 1$ (`<BOS> a <EOS>`, `<BOS> b <EOS>`):**
+  $$
+  P(\text{length} = 1)
+  = \frac{1}{2}\cdot\frac{1}{4} + \frac{1}{4}\cdot\frac{1}{4}
+  = \frac{1}{4}\left(\frac{1}{2} + \frac{1}{4}\right)
+  = \frac{1}{4}\cdot\frac{3}{4} = \frac{3}{16}.
+  $$
+- **$T = 2$ (`aa`, `ab`, `ba`, `bb` followed by `<EOS>`):**
+  $$
+  \begin{aligned}
+  P(\text{length} = 2)
+  &= \frac{1}{4}\left(\frac{1}{2}\cdot\frac{1}{2} + \frac{1}{2}\cdot\frac{1}{4} + \frac{1}{4}\cdot\frac{1}{2} + \frac{1}{4}\cdot\frac{1}{4}\right) \\
+  &= \frac{1}{4}\left(\frac{1}{2} + \frac{1}{4}\right)^2
+  = \frac{1}{4}\left(\frac{3}{4}\right)^2
+  = \frac{9}{64}.
+  \end{aligned}
+  $$
+
+**3. General formula and symbolic geometric-series proof:**
+
+Notice the binomial expansion $(p_{\text{a}} + p_{\text{b}})^T$ emerging at $T = 2$ (and in general the multinomial expansion $(\sum_{v \in \mathcal{V}} p_v)^T$ for a vocabulary of size $V$). Summing over all $2^T$ content sequences $(x_1, \dots, x_T) \in \{\text{a}, \text{b}\}^T$ factors directly:
+
+$$
+P(\text{length} = T)
+= P_{\text{EOS}} \sum_{x_1 \in \mathcal{V}} \cdots \sum_{x_T \in \mathcal{V}} \prod_{t=1}^{T} p(x_t)
+= P_{\text{EOS}} \left(\sum_{v \in \mathcal{V}} p(v)\right)^T
+= P_{\text{EOS}}\, (1 - P_{\text{EOS}})^T,
+$$
+
+where $P_{\text{EOS}} = P(\text{<EOS>} \mid \text{prev})$. Summing over all non-negative integer lengths $T = 0, 1, 2, \dots$ for any $P_{\text{EOS}} \in (0, 1]$ (so $r = 1 - P_{\text{EOS}}$ satisfies $0 \le r < 1$):
+
+$$
+\sum_{T=0}^{\infty} P(\text{length} = T)
+= P_{\text{EOS}} \sum_{T=0}^{\infty} (1 - P_{\text{EOS}})^T
+= P_{\text{EOS}} \cdot \frac{1}{1 - (1 - P_{\text{EOS}})}
+= P_{\text{EOS}} \cdot \frac{1}{P_{\text{EOS}}}
+= 1.
+$$
+
+For this example ($P_{\text{EOS}} = 1/4$), $\frac{1}{4} \cdot \frac{1}{1 - 3/4} = \frac{1}{4} \cdot 4 = 1$. Notice that the strict condition $P_{\text{EOS}} > 0$ is essential both for geometric convergence ($|1 - P_{\text{EOS}}| < 1$) and to avoid dividing by zero.
+
+**4. Intuition:**
+
+At every step, `<EOS>` claims a fraction $P_{\text{EOS}}$ of the remaining probability mass to terminate the sequence, leaving only the continuation factor $(1 - P_{\text{EOS}}) < 1$ to pass on to longer sequences. Even though there is no maximum length, the total probability of length-$T$ sequences decays geometrically toward $0$ fast enough that the infinite sum across all finite lengths converges to $1$.
+:::
+
+## Ahead: Unit 2
+
+Unit 1 established what a language model defines: a normalized probability distribution over sequences factored into next-token conditionals via the chain rule and boundary tokens. In **Unit 2**, we turn the question around: given an observed corpus of text, how do we choose the model's probabilities? We introduce **likelihood**, **log-likelihood**, and **maximum likelihood estimation (MLE)**, derive empirical counts as the exact MLE, and confront the zero-probability failure previewed by `a c a b`.

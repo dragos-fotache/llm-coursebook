@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Variable-length sequences and EOS normalization</title>
+<style>
+:root { color-scheme:light dark; --bg:#fff; --ink:#203247; --muted:#526477; --line:#d8e0e8; --accent:#176e9d; --warn:#b45309; --warn-bg:#fef3c7; --tint:#eaf5fc; --soft:#f6f8fb; --bar:#176e9d; --bar-dim:#9ecae1; }
+* { box-sizing:border-box; }
+html,body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui,sans-serif; }
+main { max-width:780px; margin:auto; padding:20px; }
+h1 { font-size:1.2rem; margin:0 0 6px; }
+h2 { font-size:1rem; margin:20px 0 8px; }
+p { margin:0 0 12px; }
+.muted { color:var(--muted); font-size:.9rem; }
+.controls { display:grid; grid-template-columns:1fr auto; gap:12px 18px; align-items:end; margin:16px 0 12px; }
+label { display:block; font-size:.9rem; font-weight:650; }
+input[type=range] { display:block; width:100%; margin:8px 0 0; accent-color:var(--accent); }
+output { color:var(--accent); font-variant-numeric:tabular-nums; }
+.presets { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+button { border:1px solid var(--line); border-radius:6px; background:var(--bg); color:inherit; padding:6px 10px; font:inherit; font-size:.88rem; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.active { background:var(--tint); border-color:var(--accent); color:var(--accent); font-weight:650; }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:0 0 14px; }
+.stat { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+.stat .k { font-size:.8rem; color:var(--muted); display:block; }
+.stat .v { font-size:1.05rem; font-weight:700; font-variant-numeric:tabular-nums; color:var(--ink); }
+.chart-panel { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:12px; }
+svg { display:block; width:100%; height:auto; }
+.callout { margin:14px 0 0; padding:11px 12px; background:var(--tint); border-left:3px solid var(--accent); border-radius:3px; font-size:.93rem; font-variant-numeric:tabular-nums; }
+.callout.warn { background:var(--warn-bg); border-left-color:var(--warn); color:#78350f; }
+.seq-box { margin-top:18px; background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:12px; }
+.seq-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+.seq-tokens { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.95rem; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:6px; margin-bottom:8px; overflow-wrap:anywhere; }
+.seq-math { font-size:.9rem; font-variant-numeric:tabular-nums; margin:0; }
+@media(max-width:520px) {
+ main { padding:14px; }
+ .controls { grid-template-columns:1fr; }
+ .stats { grid-template-columns:1fr; }
+}
+@media(prefers-color-scheme:dark) {
+ :root { --bg:#18212b; --ink:#e5edf5; --muted:#b1becb; --line:#425368; --accent:#8ed4fc; --warn:#fbbf24; --warn-bg:#3b2b10; --tint:#223e52; --soft:#202c39; --bar:#6bc4f6; --bar-dim:#355d78; }
+ .callout.warn { color:#fde68a; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>How &lt;EOS&gt; normalizes variable-length sequences</h1>
+<p class="muted">Adjust the per-step stopping probability P(&lt;EOS&gt; | prev). Every step steals that fraction from continuing, so the probability mass at content length T decays geometrically and sums to 1 across all finite lengths.</p>
+
+<div class="controls">
+ <div>
+  <label for="peos">Stopping probability P(&lt;EOS&gt; | prev) = <output id="peos-out" for="peos">0.25</output></label>
+  <input id="peos" type="range" min="0" max="0.90" step="0.05" value="0.25">
+ </div>
+ <button id="reset" type="button">Reset to Exercise 3</button>
+</div>
+
+<div class="presets" role="group" aria-label="Preset stopping probabilities">
+ <button type="button" data-p="0.25" class="active">Exercise 3 (0.25)</button>
+ <button type="button" data-p="0.50">Fair coin (0.50)</button>
+ <button type="button" data-p="0.10">Longer texts (0.10)</button>
+ <button type="button" data-p="0.00">No &lt;EOS&gt; (0.00)</button>
+</div>
+
+<div class="stats">
+ <div class="stat"><span class="k">Continue factor (1 − P<sub>EOS</sub>)</span><span class="v" id="stat-cont">0.75</span></div>
+ <div class="stat"><span class="k">Sum over T = 0…15</span><span class="v" id="stat-partial">0.9900</span></div>
+ <div class="stat"><span class="k">Sum over all T ≥ 0</span><span class="v" id="stat-total">1 (exact)</span></div>
+</div>
+
+<div class="chart-panel">
+ <svg id="chart" viewBox="0 0 700 220" role="img" aria-label="Bar chart of total probability mass by sequence length T"></svg>
+</div>
+
+<p class="callout" id="explanation" aria-live="polite"></p>
+
+<h2>Trace one sequence on V = {a, b}</h2>
+<div class="seq-box">
+ <p class="muted">Continuation mass (1 − P<sub>EOS</sub>) is split 2:1 between <code>a</code> and <code>b</code>, matching Exercise 3 when P<sub>EOS</sub> = 0.25 (P(a) = 0.50, P(b) = 0.25).</p>
+ <div class="seq-controls">
+  <button type="button" id="add-a">+ a</button>
+  <button type="button" id="add-b">+ b</button>
+  <button type="button" id="pop-tok">Undo</button>
+  <button type="button" id="clear-seq">Clear</button>
+ </div>
+ <div class="seq-tokens" id="seq-display">&lt;BOS&gt; a b &lt;EOS&gt;</div>
+ <p class="seq-math" id="seq-math"></p>
+</div>
+</main>
+<script>
+(() => {
+ const slider = document.getElementById('peos');
+ const out = document.getElementById('peos-out');
+ const presetButtons = Array.from(document.querySelectorAll('.presets button'));
+ const statCont = document.getElementById('stat-cont');
+ const statPartial = document.getElementById('stat-partial');
+ const statTotal = document.getElementById('stat-total');
+ const chart = document.getElementById('chart');
+ const explanation = document.getElementById('explanation');
+ const seqDisplay = document.getElementById('seq-display');
+ const seqMath = document.getElementById('seq-math');
+
+ let pEos = 0.25;
+ let seq = ['a', 'b'];
+ const maxT = 15;
+
+ const fmt = (x, digits = 4) => {
+  if (!Number.isFinite(x)) return '∞';
+  if (x === 0) return '0';
+  if (x < 0.0001) return x.toExponential(2);
+  return x.toFixed(digits);
+ };
+
+ const renderChart = () => {
+  const W = 700, H = 220;
+  const padL = 48, padR = 16, padT = 18, padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const nBars = maxT + 1;
+  const stepX = plotW / nBars;
+  const barW = stepX * 0.68;
+
+  const isZero = pEos === 0;
+  const vals = [];
+  for (let t = 0; t <= maxT; t++) {
+   vals.push(isZero ? 1.0 : pEos * Math.pow(1 - pEos, t));
+  }
+  const yMax = isZero ? 1.15 : Math.max(0.3, Math.ceil(vals[0] * 10) / 10 + 0.05);
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, text) => {
+   const node = document.createElementNS(svgNS, tag);
+   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+   if (text !== undefined) node.textContent = text;
+   return node;
+  };
+
+  chart.replaceChildren();
+
+  const ticks = isZero ? [0, 0.5, 1.0] : [0, yMax / 2, yMax];
+  for (const tv of ticks) {
+   const y = padT + plotH - (tv / yMax) * plotH;
+   chart.append(el('line', { x1: padL, x2: W - padR, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': 1 }));
+   chart.append(el('text', { x: padL - 7, y: y + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 11 }, tv.toFixed(2)));
+  }
+
+  for (let t = 0; t <= maxT; t++) {
+   const v = vals[t];
+   const h = Math.max(1, (v / yMax) * plotH);
+   const x = padL + t * stepX + (stepX - barW) / 2;
+   const y = padT + plotH - h;
+   const fill = isZero ? 'var(--warn)' : (t <= 2 ? 'var(--bar)' : 'var(--bar-dim)');
+   chart.append(el('rect', { x, y, width: barW, height: h, rx: 3, fill }));
+   if (t <= 3 || isZero && t === 0) {
+    chart.append(el('text', { x: x + barW / 2, y: y - 5, 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': 10.5 }, isZero ? '1.00' : v.toFixed(3)));
+   }
+   chart.append(el('text', { x: x + barW / 2, y: padT + plotH + 16, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': 11 }, String(t)));
+  }
+
+  chart.append(el('text', { x: padL + plotW / 2, y: H - 4, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': 11.5 }, isZero ? 'Fixed length T (each length sums to 1 independently)' : 'Content length T (number of tokens before <EOS>)'));
+ };
+
+ const renderSeq = () => {
+  const pCont = 1 - pEos;
+  const pA = (2 / 3) * pCont;
+  const pB = (1 / 3) * pCont;
+  const tokens = ['<BOS>', ...seq, '<EOS>'];
+  seqDisplay.textContent = tokens.join(' ');
+
+  if (pEos === 0) {
+   seqMath.textContent = 'With P(<EOS>) = 0, no sequence ever terminates: P(<BOS> ' + (seq.length ? seq.join(' ') + ' ' : '') + '<EOS>) = 0.';
+   return;
+  }
+  const factors = seq.map(tok => tok === 'a' ? pA : pB);
+  factors.push(pEos);
+  const prob = factors.reduce((acc, v) => acc * v, 1);
+  const expr = factors.map(v => fmt(v, 3)).join(' × ');
+  seqMath.textContent = 'P = ' + expr + ' = ' + fmt(prob, 5) + '   (P(a) = ' + fmt(pA, 3) + ', P(b) = ' + fmt(pB, 3) + ', P(<EOS>) = ' + fmt(pEos, 2) + ')';
+ };
+
+ const render = () => {
+  out.value = pEos.toFixed(2);
+  slider.value = pEos.toFixed(2);
+  presetButtons.forEach(btn => btn.classList.toggle('active', Math.abs(Number(btn.dataset.p) - pEos) < 1e-9));
+
+  const pCont = 1 - pEos;
+  statCont.textContent = pCont.toFixed(2);
+
+  if (pEos === 0) {
+   statPartial.textContent = String(maxT + 1) + '.0000';
+   statTotal.textContent = '∞ (diverges)';
+   explanation.className = 'callout warn';
+   explanation.textContent = 'Without <EOS> (P_EOS = 0), every fixed length T uses up a full total of 1.0. Summing over T = 0, 1, 2, … gives 1 + 1 + 1 + … = ∞, breaking Axiom 2 (normalization).';
+  } else {
+   const partial = 1 - Math.pow(pCont, maxT + 1);
+   const tail = Math.pow(pCont, maxT + 1);
+   const meanLen = pCont / pEos;
+   statPartial.textContent = partial.toFixed(4);
+   statTotal.textContent = '1 (exact)';
+   explanation.className = 'callout';
+   explanation.textContent =
+    'P(length = T) = ' + pEos.toFixed(2) + ' · (' + pCont.toFixed(2) + ')^T. ' +
+    'Lengths T = 0…' + maxT + ' hold ' + (partial * 100).toFixed(2) + '% of the total mass; lengths T ≥ ' + (maxT + 1) + ' hold the remaining ' + (tail * 100).toFixed(2) + '%. ' +
+    'Expected content length E[T] = (1 − P_EOS) / P_EOS = ' + meanLen.toFixed(2) + ' tokens.';
+  }
+
+  renderChart();
+  renderSeq();
+ };
+
+ slider.addEventListener('input', () => {
+  pEos = Math.round(Number(slider.value) * 100) / 100;
+  render();
+ });
+
+ presetButtons.forEach(btn => {
+  btn.addEventListener('click', () => {
+   pEos = Number(btn.dataset.p);
+   render();
+  });
+ });
+
+ document.getElementById('reset').addEventListener('click', () => {
+  pEos = 0.25;
+  seq = ['a', 'b'];
+  render();
+ });
+
+ document.getElementById('add-a').addEventListener('click', () => { if (seq.length < 10) { seq.push('a'); renderSeq(); } });
+ document.getElementById('add-b').addEventListener('click', () => { if (seq.length < 10) { seq.push('b'); renderSeq(); } });
+ document.getElementById('pop-tok').addEventListener('click', () => { seq.pop(); renderSeq(); });
+ document.getElementById('clear-seq').addEventListener('click', () => { seq = []; renderSeq(); });
+
+ render();
+})();
+</script>
+</body>
+</html>

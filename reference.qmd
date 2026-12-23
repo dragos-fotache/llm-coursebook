@@ -4,7 +4,7 @@ These are supporting references for the learning project. Read selected sections
 
 ## Mathematical foundations
 
-Marc Peter Deisenroth, A. Aldo Faisal, and Cheng Soon Ong, *Mathematics for Machine Learning*. The authors provide a free PDF. Chapter 5 covers vector calculus; later chapters cover probability and optimization.
+Marc Peter Deisenroth, A. Aldo Faisal, and Cheng Soon Ong, *Mathematics for Machine Learning*. The authors provide a free PDF. Chapter 5 covers vector calculus; Chapter 6 (in particular §§6.1–6.2 on probability spaces and discrete distributions) supports Milestone 2's probability foundations; later chapters cover optimization.
 
 <https://mml-book.github.io/>
 

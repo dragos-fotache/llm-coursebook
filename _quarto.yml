@@ -26,6 +26,9 @@ book:
         - units/05-network-backward-pass.qmd
         - units/06-gradient-verification.qmd
         - units/07-training-and-diagnosis.qmd
+    - part: "Milestone 2: Probabilistic prediction"
+      chapters:
+        - units/08-discrete-probability-and-sequences.qmd
   appendices:
     - reference.qmd
 
